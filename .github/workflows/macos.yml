@@ -76,12 +76,89 @@ jobs:
           path: build/LANShare.zip
           if-no-files-found: error
 
-  # A pushed tag such as v1.0.0 publishes the unsigned (ad hoc signed, not
-  # notarized) app on the repo's Releases page.
+  windows-build:
+    name: Windows build (vet, test, cross-compile)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CGO_ENABLED: "0"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: gofmt
+        run: |
+          unformatted="$(gofmt -l embed.go cmd internal)"
+          if [[ -n "$unformatted" ]]; then echo "needs gofmt: $unformatted"; exit 1; fi
+
+      - name: go vet
+        run: |
+          go vet ./...
+          GOOS=windows GOARCH=amd64 go vet ./...
+          GOOS=windows GOARCH=arm64 go vet ./...
+
+      - name: go test
+        run: go test ./...
+
+      - name: Build the Windows zips
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then export VERSION="${GITHUB_REF_NAME#v}"; fi
+          scripts/build-windows.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LANShare-windows
+          path: build/LANShare-windows-*.zip
+          if-no-files-found: error
+
+  windows-test:
+    name: Windows tests (go test, run LANShare.exe)
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      CGO_ENABLED: "0"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: go test
+        run: go test ./...
+
+      - name: Start LANShare.exe and ask it for its status
+        timeout-minutes: 3
+        shell: pwsh
+        env:
+          LANSHARE_TEST_PORT: "8095"
+          LANSHARE_NO_FIREWALL: "1"
+        run: |
+          $ErrorActionPreference = 'Stop'
+          go build -ldflags "-H windowsgui" -o LANShare.exe ./cmd/lanshare
+          $app = Start-Process -FilePath .\LANShare.exe -PassThru
+          try {
+            $answer = $null
+            foreach ($i in 1..60) {
+              try { $answer = Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 http://127.0.0.1:8095/api/status; break }
+              catch { Start-Sleep -Milliseconds 500 }
+            }
+            if (-not $answer -or $answer.StatusCode -ne 200) { throw "no 200 from /api/status" }
+            Write-Host $answer.Content
+            if (($answer.Content | ConvertFrom-Json).authenticated -ne $false) { throw "expected authenticated false" }
+          } finally {
+            if (-not $app.HasExited) { Stop-Process -Id $app.Id -Force }
+          }
+
+  # A pushed tag such as v1.0.0 publishes the unsigned apps (macOS: ad hoc
+  # signed, not notarized) on the repo's Releases page.
   release:
     name: GitHub Release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [macos, linux]
+    needs: [macos, linux, windows-build, windows-test]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -89,13 +166,17 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: LANShare
+      - uses: actions/download-artifact@v4
+        with:
+          name: LANShare-windows
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" LANShare.zip --repo "$GITHUB_REPOSITORY" \
+          gh release create "$GITHUB_REF_NAME" LANShare.zip \
+            LANShare-windows-amd64.zip LANShare-windows-arm64.zip --repo "$GITHUB_REPOSITORY" \
             --title "LANShare $GITHUB_REF_NAME" \
-            --notes "Unsigned macOS app (ad hoc signed, not notarized; universal arm64 + x86_64, macOS 13+). First launch: right-click LANShare.app, Open. Free and open source, MIT license."
+            --notes "Unsigned macOS app (ad hoc signed, not notarized; universal arm64 + x86_64, macOS 13+). First launch: right-click LANShare.app, Open. Unsigned Windows app (Windows 10 1809+ and 11; amd64 and arm64 zips): SmartScreen may warn, click More info, then Run anyway. Free and open source, MIT license."
 
   linux:
     name: LANShareCore on Linux (swift test)

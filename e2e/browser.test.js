@@ -4,8 +4,10 @@ import net from 'node:net';
 import { chromium } from 'playwright';
 
 const IP = process.env.HARNESS_IP;
-const LAN = `http://${IP}:8080`; // plain HTTP on a non-loopback address: what another device sees
-const control = async (path) => (await fetch(`http://${IP}:8081${path}`)).json();
+const PORT = Number(process.env.HARNESS_PORT || 8080);
+const CONTROL_PORT = Number(process.env.HARNESS_CONTROL_PORT || 8081);
+const LAN = `http://${IP}:${PORT}`; // plain HTTP on a non-loopback address: what another device sees
+const control = async (path) => (await fetch(`http://${IP}:${CONTROL_PORT}${path}`)).json();
 const password = async () => (await control('/password')).password;
 
 let browser, proxy, LOCAL;
@@ -17,7 +19,7 @@ const errors = [];
 before(async () => {
   // A loopback URL is a secure context, so WebCodecs exists there.
   proxy = net.createServer((c) => {
-    const u = net.connect(8080, IP);
+    const u = net.connect(PORT, IP);
     sockets.add(c);
     c.on('close', () => { sockets.delete(c); u.destroy(); });
     c.pipe(u).pipe(c);
