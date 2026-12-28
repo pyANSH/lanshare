@@ -1,0 +1,110 @@
+name: Build and test
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    name: macOS app (swift build, swift test, LANShare.app)
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Toolchain
+        run: |
+          sw_vers
+          xcodebuild -version
+          swift --version
+
+      - name: swift build
+        run: swift build
+
+      - name: swift test
+        run: swift test
+
+      - name: Web page tests (node --test)
+        working-directory: web
+        run: node --test
+
+      - name: Build LANShare.app
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then export VERSION="${GITHUB_REF_NAME#v}"; fi
+          scripts/build-app.sh
+
+      - name: Check the app bundle
+        run: |
+          set -euo pipefail
+          APP=build/LANShare.app
+          test -x "$APP/Contents/MacOS/LANShare"
+          test -f "$APP/Contents/Resources/web/index.html"
+          test -f "$APP/Contents/Resources/web/app.js"
+          test -f "$APP/Contents/Resources/web/lib.js"
+          test -f "$APP/Contents/Resources/web/mp4.js"
+          test -f "$APP/Contents/Resources/web/style.css"
+          test ! -e "$APP/Contents/Resources/web/test"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :LSUIElement' "$APP/Contents/Info.plist")" = "true"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Contents/Info.plist")" = "dev.lanshare.app"
+          /usr/libexec/PlistBuddy -c 'Print :NSBonjourServices:0' "$APP/Contents/Info.plist" | grep -qx '_http._tcp'
+          SIGNATURE="$(codesign -dv --verbose=2 "$APP" 2>&1)"
+          echo "$SIGNATURE"
+          grep -q 'Signature=adhoc' <<<"$SIGNATURE"
+          lipo -info "$APP/Contents/MacOS/LANShare"
+          test -f build/LANShare.zip
+
+      # Starts the app and talks to its HTTP API. Depends on the runner's GUI
+      # session, so a failure here is reported but does not fail the build.
+      - name: Smoke test (runs the app)
+        continue-on-error: true
+        timeout-minutes: 3
+        run: scripts/smoke-test.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LANShare
+          path: build/LANShare.zip
+          if-no-files-found: error
+
+  # A pushed tag such as v1.0.0 publishes the unsigned (ad hoc signed, not
+  # notarized) app on the repo's Releases page.
+  release:
+    name: GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [macos, linux]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: LANShare
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" LANShare.zip --repo "$GITHUB_REPOSITORY" \
+            --title "LANShare $GITHUB_REF_NAME" \
+            --notes "Unsigned macOS app (ad hoc signed, not notarized; universal arm64 + x86_64, macOS 13+). First launch: right-click LANShare.app, Open. Free and open source, MIT license."
+
+  linux:
+    name: LANShareCore on Linux (swift test)
+    runs-on: ubuntu-latest
+    container: swift:5.10
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: swift build
+        run: swift build
+      - name: swift test
+        run: swift test

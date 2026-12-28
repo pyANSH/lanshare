@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>LANShare</title>
+<link rel="stylesheet" href="/style.css">
+<script type="module" src="/app.js"></script>
+</head>
+<body>
+<main id="loading" class="center"><p class="muted">Connecting…</p></main>
+
+<main id="login" class="center" hidden>
+  <form id="login-form" class="card" autocomplete="off">
+    <h1>LANShare</h1>
+    <p class="muted">Enter the password shown in the Mac's menu bar.</p>
+    <input id="password" name="password" type="text" inputmode="text" autocomplete="off"
+           autocapitalize="off" autocorrect="off" spellcheck="false" autofocus
+           placeholder="Password" aria-label="Password" required>
+    <button id="login-btn" type="submit">View screen</button>
+    <p id="login-msg" class="msg" role="alert" aria-live="polite"></p>
+  </form>
+</main>
+
+<section id="viewer" hidden>
+  <canvas id="screen"></canvas>
+  <video id="video" muted autoplay playsinline disableremoteplayback hidden></video>
+  <div id="bar">
+    <span id="conn" class="pill">Connecting</span>
+    <button id="fs-btn" type="button">Fullscreen</button>
+    <button id="logout-btn" type="button">Log out</button>
+  </div>
+</section>
+</body>
+</html>
